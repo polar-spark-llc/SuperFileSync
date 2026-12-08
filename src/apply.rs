@@ -49,7 +49,14 @@ fn archive(root: &Path, run: &mut Option<PathBuf>, rel: &str) -> Result<PathBuf>
     Ok(dest)
 }
 /// Revalidates a reviewed plan. Completed operations survive an error or power loss.
-pub fn apply(plan: &Plan, mut notify: impl FnMut(usize, usize, &str)) -> Result<()> {
+pub fn apply(plan: &Plan, notify: impl FnMut(usize, usize, &str)) -> Result<()> {
+    apply_with_progress(plan, notify, |_| {})
+}
+pub fn apply_with_progress(
+    plan: &Plan,
+    mut notify: impl FnMut(usize, usize, &str),
+    mut scan: impl FnMut(ScanProgress<'_>),
+) -> Result<()> {
     if plan.conflicts() > 0 {
         return Err("Resolve conflicts in the folders, then compare again.".into());
     }
@@ -64,7 +71,7 @@ pub fn apply(plan: &Plan, mut notify: impl FnMut(usize, usize, &str)) -> Result<
         .map_err(|e| err(&lock_path, e))?;
     fs2::FileExt::try_lock_exclusive(&lock)
         .map_err(|_| "Another synchronization is running.".to_string())?;
-    if &compare(&plan.job, &plan.store)? != plan {
+    if &compare_with_progress(&plan.job, &plan.store, &mut scan)? != plan {
         return Err("Folders or sync history changed since preview. Compare again.".into());
     }
     let mut rows: Vec<_> = plan.rows.iter().collect();
@@ -179,8 +186,7 @@ pub fn apply(plan: &Plan, mut notify: impl FnMut(usize, usize, &str)) -> Result<
         }
     }
     if plan.is_two_way() {
-        let (left, _) = scan(&plan.left, &plan.job)?;
-        let (right, _) = scan(&plan.right, &plan.job)?;
+        let [(left, _), (right, _)] = scan_pair(&plan.left, &plan.right, &plan.job, &mut scan)?;
         if !plan.job.include.trim().is_empty() {
             for tree in [&mut expected.left, &mut expected.right] {
                 let ancestors: BTreeSet<_> = tree

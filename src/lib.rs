@@ -206,95 +206,32 @@ fn stamp(m: &fs::Metadata, p: &Path) -> Result<i128> {
         Err(e) => -(e.duration().as_nanos() as i128),
     })
 }
+fn metadata_entry(m: &fs::Metadata, p: &Path) -> Result<Entry> {
+    Ok(Entry {
+        dir: m.is_dir(),
+        len: if m.is_dir() { 0 } else { m.len() },
+        mtime: if m.is_dir() { 0 } else { stamp(m, p)? },
+        hash: None,
+    })
+}
 fn entry(p: &Path, method: Method) -> Result<Entry> {
-    let m = plain(p)?;
-    if m.is_dir() {
-        return Ok(Entry {
-            dir: true,
-            len: 0,
-            mtime: 0,
-            hash: None,
-        });
-    }
-    let signature = stamp(&m, p)?;
-    let hash = if method == Method::Content {
+    let mut e = metadata_entry(&plain(p)?, p)?;
+    if method == Method::Content && !e.dir {
         let mut h = blake3::Hasher::new();
-        h.update_reader(File::open(p).map_err(|e| err(p, e))?)
-            .map_err(|e| err(p, e))?;
-        let after = plain(p)?;
-        if after.len() != m.len() || stamp(&after, p)? != signature {
+        h.update_reader(File::open(p).map_err(|x| err(p, x))?)
+            .map_err(|x| err(p, x))?;
+        if metadata_entry(&plain(p)?, p)? != e {
             return Err(err(p, "file changed during comparison"));
         }
-        Some(h.finalize().to_hex().to_string())
-    } else {
-        None
-    };
-    Ok(Entry {
-        dir: false,
-        len: m.len(),
-        mtime: signature,
-        hash,
-    })
+        e.hash = Some(h.finalize().to_hex().to_string());
+    }
+    Ok(e)
 }
 fn same(a: Option<&Entry>, b: Option<&Entry>) -> bool {
     match (a, b) {
         (Some(x), Some(y)) if x.hash.is_some() && y.hash.is_some() => x.hash == y.hash,
         _ => a == b,
     }
-}
-fn scan(root: &Path, job: &Job) -> Result<(Tree, BTreeSet<String>)> {
-    let include = pattern(&job.include)?;
-    let excl = pattern(&job.exclude)?;
-    let mut tree = Tree::new();
-    let mut protected = BTreeSet::new();
-    let mut todo = vec![(root.to_owned(), String::new())];
-    while let Some((dir, prefix)) = todo.pop() {
-        safe_chain(&dir)?;
-        for item in fs::read_dir(&dir).map_err(|e| err(&dir, e))? {
-            let item = item.map_err(|e| err(&dir, e))?;
-            let name = item
-                .file_name()
-                .into_string()
-                .map_err(|_| err(&dir, "non-Unicode name cannot be represented"))?;
-            let rel = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{prefix}/{name}")
-            };
-            let omitted =
-                excl.is_match(&rel) || (prefix.is_empty() && name.eq_ignore_ascii_case(VAULT));
-            let protect = |s: &mut BTreeSet<String>| {
-                for (i, _) in rel.match_indices('/') {
-                    s.insert(rel[..i].to_string());
-                }
-            };
-            if omitted {
-                protect(&mut protected);
-                continue;
-            }
-            let path = item.path();
-            let m = plain(&path)?;
-            if m.is_dir() {
-                todo.push((path.clone(), rel.clone()));
-                if !include.is_empty() {
-                    continue;
-                }
-            } else if !include.is_empty() && !include.is_match(&rel) {
-                protect(&mut protected);
-                continue;
-            }
-            tree.insert(rel.clone(), entry(&path, job.method)?);
-            for (i, _) in rel.match_indices('/') {
-                tree.entry(rel[..i].to_string()).or_insert(Entry {
-                    dir: true,
-                    len: 0,
-                    mtime: 0,
-                    hash: None,
-                });
-            }
-        }
-    }
-    Ok((tree, protected))
 }
 fn overlap_names(a: &Path, b: &Path) -> bool {
     let fold = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
@@ -315,7 +252,15 @@ fn overlap(a: &Path, b: &Path) -> Result<bool> {
     Ok(false)
 }
 pub fn compare(job: &Job, store: &Path) -> Result<Plan> {
+    compare_with_progress(job, store, |_| {})
+}
+pub fn compare_with_progress(
+    job: &Job,
+    store: &Path,
+    mut report: impl FnMut(ScanProgress<'_>),
+) -> Result<Plan> {
     use Action::*;
+    report(ScanProgress::finding("Left", "", 0));
     let l = root(&job.left)?;
     let r = root(&job.right)?;
     if overlap(&l, &r)? {
@@ -345,13 +290,15 @@ pub fn compare(job: &Job, store: &Path) -> Result<Plan> {
         } else {
             Pair::default()
         };
-    let (left, lp) = scan(&l, job)?;
-    let (right, rp) = scan(&r, job)?;
+    let [(left, lp), (right, rp)] = scan_pair(&l, &r, job, &mut report)?;
+    report(ScanProgress::matching("", 0, None));
     let keys: BTreeSet<_> = left.keys().chain(right.keys()).collect();
     let mut folded = BTreeMap::new();
     let mut rows = vec![];
     let mut equal = 0;
-    for k in keys {
+    let count = keys.len() as u64;
+    for (idx, k) in keys.into_iter().enumerate() {
+        report(ScanProgress::matching(k, idx as u64, Some(count)));
         if let Some(old) = folded.insert(k.to_lowercase(), k)
             && old != k
         {
@@ -440,6 +387,7 @@ pub fn compare(job: &Job, store: &Path) -> Result<Plan> {
             dir: info.dir,
         });
     }
+    report(ScanProgress::matching("", count, Some(count)));
     // A deleted directory may have gained new children on the surviving side.
     let paths: BTreeSet<_> = rows
         .iter()
@@ -470,4 +418,7 @@ pub fn compare(job: &Job, store: &Path) -> Result<Plan> {
 }
 
 mod apply;
-pub use apply::apply;
+pub use apply::{apply, apply_with_progress};
+mod scan;
+use scan::scan_pair;
+pub use scan::{ScanPhase, ScanProgress};

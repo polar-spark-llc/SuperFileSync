@@ -8,7 +8,8 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use superfilesync::{
-    Action, Job, Method, Mode, Plan, app_dir, apply, compare, read_json, write_json,
+    Action, Job, Method, Mode, Plan, ScanPhase, ScanProgress, app_dir, apply_with_progress,
+    compare_with_progress, read_json, write_json,
 };
 const BG: Color32 = Color32::from_rgb(30, 32, 35);
 const SIDEBAR: Color32 = Color32::from_rgb(38, 41, 45);
@@ -104,6 +105,7 @@ fn folder(ui: &mut Ui, id: &str, title: &str, value: &mut String) {
                 [w, 27.],
                 TextEdit::singleline(value)
                     .id_salt(id)
+                    .vertical_align(Align::Center)
                     .hint_text("Choose a folder…")
                     .clip_text(true),
             );
@@ -123,7 +125,10 @@ struct Run {
     right: String,
     result: String,
 }
+mod scan_view;
+use scan_view::ScanView;
 enum Event {
+    Scan(ScanView),
     Plan(Box<Plan>),
     Applied,
     Error(String),
@@ -150,6 +155,7 @@ struct App {
     history: Vec<Run>,
     active_sync: bool,
     progress: f32,
+    scan: Option<ScanView>,
     started: Instant,
 }
 impl App {
@@ -181,6 +187,7 @@ impl App {
             confirm: false,
             active_sync: false,
             progress: 0.,
+            scan: None,
             started: Instant::now(),
         };
         let mut args = std::env::args_os().skip(1);
@@ -192,7 +199,7 @@ impl App {
                             app.job = j;
                             #[cfg(feature = "doc-screenshot")]
                             if std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
-                                match compare(&app.job, &app.store) {
+                                match superfilesync::compare(&app.job, &app.store) {
                                     Ok(p) => {
                                         app.plan = Some(p);
                                         app.status = "Comparison complete".into()
@@ -272,6 +279,7 @@ impl App {
         self.active_sync = sync;
         self.started = Instant::now();
         self.progress = 0.;
+        self.scan = None;
         self.error = false;
         self.status = if sync {
             "Rechecking the preview…"
@@ -280,21 +288,40 @@ impl App {
         }
         .into();
         thread::spawn(move || {
+            let mut last: Option<(ScanPhase, &'static str, Instant)> = None;
+            let mut phase_start = Instant::now();
+            let mut report = |p: ScanProgress<'_>| {
+                let now = Instant::now();
+                if last.is_none_or(|(phase, _, _)| phase != p.phase) {
+                    phase_start = now
+                }
+                if last.is_none_or(|(phase, side, at)| {
+                    phase != p.phase || side != p.side || now - at >= Duration::from_millis(150)
+                }) {
+                    last = Some((p.phase, p.side, now));
+                    let _ = tx.send(Event::Scan(ScanView::new(p, phase_start, now)));
+                    ctx.request_repaint();
+                }
+            };
             let event = if sync {
                 let mut tick = Instant::now();
-                let res = apply(&p.expect("reviewed plan"), |i, n, name| {
-                    if i == 0 || i == n || tick.elapsed() > Duration::from_millis(100) {
-                        let _ = tx.send(Event::Progress(i, n, name.into()));
-                        ctx.request_repaint();
-                        tick = Instant::now()
-                    }
-                });
+                let res = apply_with_progress(
+                    &p.expect("reviewed plan"),
+                    |i, n, name| {
+                        if i == 0 || i == n || tick.elapsed() > Duration::from_millis(100) {
+                            let _ = tx.send(Event::Progress(i, n, name.into()));
+                            ctx.request_repaint();
+                            tick = Instant::now()
+                        }
+                    },
+                    &mut report,
+                );
                 match res {
                     Ok(()) => Event::Applied,
                     Err(e) => Event::Error(e),
                 }
             } else {
-                match compare(&j, &store) {
+                match compare_with_progress(&j, &store, &mut report) {
                     Ok(p) => Event::Plan(Box::new(p)),
                     Err(e) => Event::Error(e),
                 }
@@ -304,10 +331,21 @@ impl App {
         });
     }
     fn poll(&mut self) {
-        let events: Vec<_> = self.receiver.iter().flat_map(|r| r.try_iter()).collect();
-        for ev in events {
+        while let Some(rx) = &self.receiver {
+            let ev = match rx.try_recv() {
+                Ok(ev) => ev,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Event::Error("The scan worker stopped unexpectedly. Compare again.".into())
+                }
+            };
             match ev {
+                Event::Scan(s) => {
+                    self.scan = Some(s);
+                    continue;
+                }
                 Event::Progress(i, n, s) => {
+                    self.scan = None;
                     self.status = format!("{i} of {n}   {s}");
                     self.progress = i as f32 / n.max(1) as f32;
                     continue;
@@ -354,6 +392,7 @@ impl App {
                     self.error = true
                 }
             }
+            self.scan = None;
             self.receiver = None;
             self.active_sync = false;
         }
@@ -556,6 +595,10 @@ impl eframe::App for App {
                     .inner_margin(Margin::symmetric(16, 7)),
             )
             .show(ctx, |ui| {
+                if let Some(scan) = &self.scan {
+                    scan.show(ui, self.started.elapsed());
+                    return;
+                }
                 ui.horizontal_wrapped(|ui| {
                     if busy {
                         ui.spinner();
@@ -572,6 +615,12 @@ impl eframe::App for App {
                         .color(if self.error { AMBER } else { BLUE }),
                     );
                     ui.label(&self.status);
+                    if busy {
+                        ui.label(muted(&format!(
+                            "Elapsed {}",
+                            scan_view::duration(self.started.elapsed().as_secs())
+                        )));
+                    }
                     if self.active_sync {
                         ui.add(ProgressBar::new(self.progress).desired_width(110.));
                     }

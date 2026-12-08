@@ -8,7 +8,7 @@ SuperFileSync is a Windows desktop app for comparing and synchronizing two folde
 
 ## First run
 
-1. Download the release ZIP and its SHA-256 checksum. Run `Get-FileHash .\SuperFileSync-0.1.0-windows-x64.zip` in PowerShell and compare the hash with the published value.
+1. Download the release ZIP and its SHA-256 checksum. Run `Get-FileHash .\SuperFileSync-0.1.1-windows-x64.zip` in PowerShell and compare the hash with the published value.
 2. Extract the ZIP to a folder and open `SuperFileSync.exe`. The first release is unsigned. If you prefer to build it yourself, follow the [build instructions](CONTRIBUTING.md).
 3. Choose two existing test folders. Start in **Update**, click **Compare folders**, and read the preview. **Synchronize** opens a separate confirmation.
 

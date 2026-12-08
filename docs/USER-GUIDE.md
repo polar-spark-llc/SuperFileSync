@@ -8,6 +8,14 @@ Choose two existing folders with **Browse**, or enter absolute paths. For Update
 
 Open **Comparison and filters** before comparing to change the rules. Changing a setting invalidates the preview. **Synchronize** asks for confirmation, checks the folders again, and stops if the preview is stale. Keep other apps from editing the folders during a run. Desktop attempts appear under **Run history**. A sync can partially complete if a drive disconnects or an error occurs. Compare again before retrying.
 
+## Read scan progress
+
+During **Finding files**, the status area shows the number of entries visited across both folders, the latest path, and elapsed time. The total is unknown while the folders are being enumerated.
+
+With **Content** comparison, **Reading file contents** shows completed files, bytes read across both folders, and a progress bar. A large file advances the bar while it is being read. **Comparing paths** measures the work of building the change preview. Time and size comparison goes directly from discovery to comparing paths.
+
+Once a phase has a known total and a measured processing rate, the app shows an approximate time remaining for that phase. If five seconds pass without a scan update, elapsed time keeps ticking and a notice replaces the estimate. Slow storage can cause a pause. New activity clears the notice automatically. The same scan feedback appears during the synchronization recheck and final two-way scan.
+
 ## Choose a mode
 
 - **Update** copies left-only and newer left files to the right and keeps destination-only files. A left-only file will be copied again if you remove its right-hand copy. If different contents have the same modification time, content comparison reports a conflict.

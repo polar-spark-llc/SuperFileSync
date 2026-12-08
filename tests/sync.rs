@@ -253,3 +253,95 @@ fn junction_stops_scan() {
     assert!(compare(&f.j, &f.s).is_err());
     fs::remove_dir(junction).unwrap();
 }
+
+#[test]
+fn scan_progress_includes_both_roots_filters_and_partial_files() {
+    let mut f = Fixture::new(Mode::Mirror);
+    f.j.exclude = "**/*.tmp".into();
+    let data = vec![0x5a; 1024 * 1024 + 13];
+    fs::write(f.l.join("big"), &data).unwrap();
+    put(&f.r.join("little"), "abc", 2);
+    put(&f.r.join("skip.tmp"), "skip", 1);
+    let total = data.len() as u64 + 3;
+    let mut mid = false;
+    let mut final_read = false;
+    let mut visited = 0;
+    let mut previous = 0;
+    let mut matched = false;
+    let p = compare_with_progress(&f.j, &f.s, |s| match s.phase {
+        ScanPhase::Finding => {
+            assert!(s.total.is_none());
+            visited = visited.max(s.done);
+        }
+        ScanPhase::Reading => {
+            assert_eq!(s.total, Some(total));
+            assert_eq!(s.files_total, 2);
+            assert!(s.done >= previous);
+            previous = s.done;
+            if s.path == "big" && s.done > 0 && s.done < data.len() as u64 {
+                assert_eq!(s.side, "Left");
+                assert_eq!(s.files_done, 0);
+                mid = true
+            }
+            if s.done == total && s.files_done == 2 {
+                final_read = true
+            }
+        }
+        ScanPhase::Matching => {
+            if s.total == Some(2) && s.done == 2 {
+                matched = true
+            }
+        }
+    })
+    .unwrap();
+    assert_eq!(visited, 3);
+    assert!(mid && final_read && matched);
+    assert_eq!(p, f.plan());
+}
+#[test]
+fn time_size_scan_never_reports_content_reads() {
+    let mut f = Fixture::new(Mode::TwoWay);
+    f.j.method = Method::TimeSize;
+    put(&f.r.join("zero"), "", 1);
+    let mut right_seen = false;
+    compare_with_progress(&f.j, &f.s, |p| {
+        assert_ne!(p.phase, ScanPhase::Reading);
+        if p.side == "Right" && p.path == "zero" {
+            right_seen = true
+        }
+    })
+    .unwrap();
+    assert!(right_seen);
+}
+#[test]
+fn file_changed_between_discovery_and_hash_aborts_preview() {
+    let f = Fixture::new(Mode::Mirror);
+    put(&f.l.join("a"), "original", 1);
+    let mut changed = false;
+    let result = compare_with_progress(&f.j, &f.s, |p| {
+        if !changed && p.phase == ScanPhase::Reading {
+            changed = true;
+            put(&f.l.join("a"), "changed after discovery", 2)
+        }
+    });
+    assert!(result.unwrap_err().contains("changed since discovery"));
+    assert!(!f.r.join("a").exists());
+}
+#[test]
+fn recheck_and_final_two_way_scan_both_report_reads() {
+    let f = Fixture::new(Mode::TwoWay);
+    put(&f.l.join("a"), "original", 1);
+    let p = f.plan();
+    let mut read_sides = Vec::new();
+    apply_with_progress(
+        &p,
+        |_, _, _| {},
+        |s| {
+            if s.phase == ScanPhase::Reading && s.done > 0 && s.files_done == s.files_total {
+                read_sides.push(s.side)
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(read_sides, ["Left", "Right"]);
+}
