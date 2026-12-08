@@ -1,0 +1,8 @@
+{
+  "left": "C:\\Sync Demo\\Working",
+  "right": "C:\\Sync Demo\\Backup",
+  "mode": "Update",
+  "method": "Content",
+  "include": "",
+  "exclude": "**/*.tmp; **/~$*"
+}

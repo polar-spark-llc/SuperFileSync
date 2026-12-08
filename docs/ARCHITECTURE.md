@@ -1,0 +1,37 @@
+# Architecture
+
+Both executables call the same Rust library. No backend server, embedded browser, account, or network connection is needed at runtime.
+
+| Component | Responsibility |
+| --- | --- |
+| `src/lib.rs` | Job schema, pattern matching, root and reparse checks, snapshots, baseline storage, and deterministic planning |
+| `src/apply.rs` | Single-writer lock, plan revalidation, staged copies, version recovery, and successful two-way baseline updates |
+| `src/desktop.rs` | Native eframe/egui window, rfd folder dialogs, background worker, preview, confirmation, and local job history |
+| `src/cli.rs` | Compare, sync, batch, watch, output, and exit codes |
+| `tests/` | File-system and subprocess tests using temporary fixtures |
+
+## How a plan is built
+
+Canonicalize both roots, reject overlap, and check their ancestors. Scan relative Unicode paths in deterministic order. The recovery namespace is reserved. Apply exclusion patterns before traversing directories. Check ordinary entries with symlink metadata so junctions and other reparse points stop the scan. Read failures invalidate the entire preview.
+
+A file snapshot stores length, modification time, and optionally a BLAKE3 digest. Directory snapshots record type without using timestamps. Two-way compares both current states with the last successful baseline. Equal current entries need no transfer. A change on one side can be propagated. Incompatible edits, type mismatches, and conflicting parent-folder removals require manual resolution.
+
+## Applying changes
+
+1. Acquire an OS-backed file lock in application data and compare again. Reject a stale or conflicting plan.
+2. Create missing directory containers before children. Process removals deepest first. Check entry signatures and parent paths before file operations.
+3. Stage a copy in the destination directory, preserve its modification time, flush it, and verify using the configured comparison method. Move an existing destination to a uniquely named recovery directory before publishing the new file with a no-clobber operation.
+4. Archive individual removed files. Remove a directory only when empty. A run never recursively deletes a user tree.
+5. For Two-way, rescan and check the expected result before atomically replacing the baseline JSON. Errors leave the last successful baseline in place.
+
+The archive and placement steps are separate operations. A failure can leave a partial run. See [recovery](USER-GUIDE.md#recovery).
+
+## Local data
+
+`%LOCALAPPDATA%\Polar Spark\SuperFileSync` holds baseline JSON named by a hash of the folder pair and settings, a process lock, recent job paths, and the latest 100 desktop sync attempts. Baselines contain relative paths, metadata and content digests when enabled. Saved job files contain paths and settings. Keep these files private when paths or filenames are sensitive.
+
+Deleting application data resets your two-way history. On the next run existing one-sided files are treated as additions. Always review the first new comparison. The original files and recovery versions live in the selected folders.
+
+## Interface
+
+The dark sidebar groups folder sync, saved jobs, history, and help. The preview uses explicit action labels as well as color. Filters stay collapsed until needed. These decisions follow the hierarchy, contrast, and progressive disclosure principles in [Figma's UI design guide](https://www.figma.com/resource-library/ui-design-principles/). The screenshot in this project is from the running application with disposable sample data.
