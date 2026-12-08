@@ -130,7 +130,7 @@ use scan_view::ScanView;
 enum Event {
     Scan(ScanView),
     Plan(Box<Plan>),
-    Applied,
+    Applied(usize),
     Error(String),
     Progress(usize, usize, String),
 }
@@ -288,25 +288,26 @@ impl App {
         }
         .into();
         thread::spawn(move || {
-            let mut last: Option<(ScanPhase, &'static str, Instant)> = None;
+            let mut last: Option<(ScanPhase, Instant)> = None;
             let mut phase_start = Instant::now();
             let mut report = |p: ScanProgress<'_>| {
                 let now = Instant::now();
-                if last.is_none_or(|(phase, _, _)| phase != p.phase) {
+                if last.is_none_or(|(phase, _)| phase != p.phase) {
                     phase_start = now
                 }
-                if last.is_none_or(|(phase, side, at)| {
-                    phase != p.phase || side != p.side || now - at >= Duration::from_millis(150)
+                if last.is_none_or(|(phase, at)| {
+                    phase != p.phase || now - at >= Duration::from_millis(150)
                 }) {
-                    last = Some((p.phase, p.side, now));
+                    last = Some((p.phase, now));
                     let _ = tx.send(Event::Scan(ScanView::new(p, phase_start, now)));
                     ctx.request_repaint();
                 }
             };
             let event = if sync {
                 let mut tick = Instant::now();
+                let reviewed = p.expect("reviewed plan");
                 let res = apply_with_progress(
-                    &p.expect("reviewed plan"),
+                    &reviewed,
                     |i, n, name| {
                         if i == 0 || i == n || tick.elapsed() > Duration::from_millis(100) {
                             let _ = tx.send(Event::Progress(i, n, name.into()));
@@ -317,7 +318,7 @@ impl App {
                     &mut report,
                 );
                 match res {
-                    Ok(()) => Event::Applied,
+                    Ok(()) => Event::Applied(reviewed.skipped.len()),
                     Err(e) => Event::Error(e),
                 }
             } else {
@@ -359,13 +360,20 @@ impl App {
                     } else {
                         "Comparison complete".into()
                     };
+                    if !p.skipped.is_empty() {
+                        self.status
+                            .push_str(&format!(" · {} skipped", p.skipped.len()));
+                    }
                     self.plan = Some(*p)
                 }
-                Event::Applied => {
+                Event::Applied(skipped) => {
                     self.status = format!(
                         "Synchronization complete in {:.1} s",
                         self.started.elapsed().as_secs_f32()
-                    )
+                    );
+                    if skipped > 0 {
+                        self.status.push_str(&format!(" · {skipped} skipped"));
+                    }
                 }
                 Event::Error(e) => {
                     self.status = e;
@@ -498,6 +506,26 @@ impl App {
         });
         ui.separator();
         if let Some(p) = &self.plan {
+            if !p.skipped.is_empty() {
+                egui::CollapsingHeader::new(
+                    RichText::new(format!("Skipped entries ({})", p.skipped.len())).color(AMBER),
+                )
+                .id_salt("skipped-entries")
+                .show(ui, |ui| {
+                    ui.label(muted("These paths are left untouched in both folders."));
+                    ScrollArea::vertical()
+                        .id_salt("skip-list")
+                        .max_height(105.)
+                        .show_rows(ui, 20., p.skipped.len(), |ui, range| {
+                            for i in range {
+                                let e = &p.skipped[i];
+                                let line =
+                                    format!("{}   /   {}   ·   {}", e.side, e.path, e.reason);
+                                ui.add(Label::new(&line).truncate()).on_hover_text(&line);
+                            }
+                        });
+                });
+            }
             if p.rows.is_empty() {
                 ui.label("No changes to apply.");
                 if p.is_two_way() {

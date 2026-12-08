@@ -83,6 +83,13 @@ pub struct Row {
     pub bytes: u64,
     pub dir: bool,
 }
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct SkippedEntry {
+    pub side: &'static str,
+    pub path: String,
+    pub reason: &'static str,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Plan {
     job: Job,
@@ -94,6 +101,7 @@ pub struct Plan {
     baseline: Pair,
     pub rows: Vec<Row>,
     pub equal: usize,
+    pub skipped: Vec<SkippedEntry>,
 }
 impl Plan {
     pub fn conflicts(&self) -> usize {
@@ -143,6 +151,17 @@ fn linked(m: &fs::Metadata) -> bool {
     #[cfg(not(windows))]
     {
         m.file_type().is_symlink()
+    }
+}
+fn skip_reason(m: &fs::Metadata) -> Option<&'static str> {
+    if m.file_type().is_symlink() {
+        Some("Symbolic link")
+    } else if linked(m) {
+        Some("Reparse point")
+    } else if !m.is_file() && !m.is_dir() {
+        Some("Special entry")
+    } else {
+        None
     }
 }
 fn plain(p: &Path) -> Result<fs::Metadata> {
@@ -290,7 +309,8 @@ pub fn compare_with_progress(
         } else {
             Pair::default()
         };
-    let [(left, lp), (right, rp)] = scan_pair(&l, &r, job, &mut report)?;
+    let scanned = scan_pair(&l, &r, job, &mut report)?;
+    let [(left, lp), (right, rp)] = scanned.trees;
     report(ScanProgress::matching("", 0, None));
     let keys: BTreeSet<_> = left.keys().chain(right.keys()).collect();
     let mut folded = BTreeMap::new();
@@ -342,6 +362,9 @@ pub fn compare_with_progress(
                 Mode::TwoWay => {
                     let (old_a, old_b) = (baseline.left.get(k), baseline.right.get(k));
                     match (!same(a, old_a), !same(b, old_b)) {
+                        // A protected nonempty directory can remain on just one
+                        // side after a successful run. Neither side changed.
+                        (false, false) => continue,
                         (true, false) if a.is_none() => (ArchiveRight, "Removed on left"),
                         (false, true) if b.is_none() => (ArchiveLeft, "Removed on right"),
                         (true, false) => (
@@ -413,6 +436,7 @@ pub fn compare_with_progress(
         before: Pair { left, right },
         baseline,
         rows,
+        skipped: scanned.skipped,
         equal,
     })
 }

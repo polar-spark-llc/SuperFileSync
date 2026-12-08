@@ -186,7 +186,14 @@ pub fn apply_with_progress(
         }
     }
     if plan.is_two_way() {
-        let [(left, _), (right, _)] = scan_pair(&plan.left, &plan.right, &plan.job, &mut scan)?;
+        let scanned = scan_pair(&plan.left, &plan.right, &plan.job, &mut scan)?;
+        if scanned.skipped != plan.skipped {
+            return Err(
+                "Skipped paths changed during sync. History was not advanced. Compare again."
+                    .into(),
+            );
+        }
+        let [(left, _), (right, _)] = scanned.trees;
         if !plan.job.include.trim().is_empty() {
             for tree in [&mut expected.left, &mut expected.right] {
                 let ancestors: BTreeSet<_> = tree

@@ -239,19 +239,93 @@ fn malformed_filter_is_rejected() {
     assert!(compare(&f.j, &f.s).is_err());
 }
 #[cfg(windows)]
-#[test]
-fn junction_stops_scan() {
-    let f = Fixture::new(Mode::Mirror);
-    let junction = f.l.join("junction");
+fn junction(path: &Path, target: &Path) {
     let st = std::process::Command::new("cmd.exe")
         .args(["/d", "/c", "mklink", "/j"])
-        .arg(&junction)
-        .arg(&f.r)
+        .arg(path)
+        .arg(target)
         .status()
         .unwrap();
     assert!(st.success());
+}
+#[cfg(windows)]
+#[test]
+fn junction_masks_both_sides_and_unrelated_files_still_sync() {
+    for mode in [Mode::Update, Mode::Mirror, Mode::TwoWay] {
+        for on_left in [true, false] {
+            let f = Fixture::new(mode);
+            let (linked, other) = if on_left { (&f.l, &f.r) } else { (&f.r, &f.l) };
+            let external = f._tmp.path().join("external");
+            put(&external.join("private"), "untouched", 1);
+            junction(&linked.join("registry"), &external);
+            put(&other.join("REGISTRY/keep"), "local", 1);
+            put(&f.l.join("registry-notes"), "sibling", 1);
+            let mut reads = vec![];
+            let plan = compare_with_progress(&f.j, &f.s, |p| {
+                if p.phase == ScanPhase::Reading {
+                    reads.push(p.path.to_string())
+                }
+            })
+            .unwrap();
+            assert_eq!(plan.skipped.len(), 1);
+            assert_eq!(plan.skipped[0].path, "registry");
+            assert_eq!(plan.skipped[0].side, if on_left { "Left" } else { "Right" });
+            assert!(reads.iter().all(|s| s == "registry-notes"));
+            assert_eq!(plan.rows.len(), 1);
+            assert_eq!(plan.rows[0].path, "registry-notes");
+            apply(&plan, |_, _, _| {}).unwrap();
+            assert_eq!(get(&other.join("registry/keep")), "local");
+            assert_eq!(get(&external.join("private")), "untouched");
+            assert_eq!(get(&f.r.join("registry-notes")), "sibling");
+            assert!(f.plan().rows.is_empty());
+            fs::remove_dir(linked.join("registry")).unwrap();
+        }
+    }
+}
+#[cfg(windows)]
+#[test]
+fn linked_root_and_changed_preview_are_still_rejected() {
+    let mut f = Fixture::new(Mode::Mirror);
+    put(&f.l.join("ordinary"), "safe", 1);
+    let p = f.plan();
+    let link = f.r.join("new-link");
+    junction(&link, &f.l);
+    assert!(apply(&p, |_, _, _| {}).is_err());
+    assert!(!f.r.join("ordinary").exists());
+    f.j.right = link.display().to_string();
     assert!(compare(&f.j, &f.s).is_err());
-    fs::remove_dir(junction).unwrap();
+    fs::remove_dir(link).unwrap();
+}
+#[cfg(windows)]
+#[test]
+fn protected_parent_survives_after_other_side_deletes_parent() {
+    let f = Fixture::new(Mode::TwoWay);
+    put(&f.l.join("parent/ordinary"), "1", 1);
+    f.sync();
+    let link = f.r.join("parent").join("registry");
+    junction(&link, &f.l);
+    fs::remove_file(f.l.join("parent/ordinary")).unwrap();
+    fs::remove_dir(f.l.join("parent")).unwrap();
+    f.sync();
+    assert!(f.r.join("parent").exists());
+    assert!(!f.r.join("parent/ordinary").exists());
+    assert!(f.plan().rows.is_empty());
+    fs::remove_dir(link).unwrap();
+}
+#[cfg(windows)]
+#[test]
+fn removed_link_does_not_propagate_deletion_of_its_counterpart() {
+    let f = Fixture::new(Mode::TwoWay);
+    put(&f.l.join("registry/data"), "keep", 1);
+    f.sync();
+    fs::remove_file(f.l.join("registry/data")).unwrap();
+    fs::remove_dir(f.l.join("registry")).unwrap();
+    junction(&f.l.join("registry"), &f.r);
+    f.sync();
+    fs::remove_dir(f.l.join("registry")).unwrap();
+    f.sync();
+    assert_eq!(get(&f.l.join("registry/data")), "keep");
+    assert_eq!(get(&f.r.join("registry/data")), "keep");
 }
 
 #[test]

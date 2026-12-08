@@ -3,7 +3,7 @@
 | Symptom | What to do |
 | --- | --- |
 | The app will not start | Use the x64 release on Windows 10 or 11. If Windows specifically reports a missing VCRUNTIME140.dll, install the [Microsoft Visual C++ x64 redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). The GUI needs an OpenGL-capable graphics driver. The CLI runs without a graphics context. |
-| A link or reparse point blocks comparison | Exclude that relative path or choose ordinary local folders. Junctions, symlinks, and cloud placeholders can redirect reads or writes and are refused. Roots themselves must also be free of these redirects. |
+| A symbolic link or junction is listed under Skipped entries | No action is required. The rest of the job can proceed. The app leaves this path untouched on both sides. To synchronize its target intentionally, create a separate job using the real target directory. Selected roots and their ancestors must be ordinary directories. |
 | A plan became stale | Close applications writing to either folder, compare again, and review the new plan. |
 | Another sync is running | Wait for the active job in this Windows profile. Windows releases the lock when the process exits. Deleting the lock file is unnecessary. |
 | Access denied or disk full | Check file locks, write permissions, free space, and the recovery folder. Earlier actions may already have completed. Avoid running as administrator just to bypass a permissions issue. |

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Comparisons now skip symbolic links, junctions, and other special entries inside sync folders and report them in the preview and CLI. Their counterparts stay untouched in all three modes. Unrelated files can still synchronize.
+
 ## 0.1.1
 
 - Centered text and placeholder text vertically in both folder path fields.

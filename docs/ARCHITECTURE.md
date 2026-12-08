@@ -12,7 +12,7 @@ Both executables call the same Rust library. No backend server, embedded browser
 
 ## How a plan is built
 
-Canonicalize both roots, reject overlap, and check their ancestors. Scan relative Unicode paths in deterministic order. The recovery namespace is reserved. Apply exclusion patterns before traversing directories. Check ordinary entries with symlink metadata so junctions and other reparse points stop the scan. Read failures invalidate the entire preview.
+Canonicalize both roots, reject overlap, and check their ancestors. Scan relative Unicode paths in deterministic order. The recovery namespace is reserved. Apply exclusion patterns before traversing directories. Inspect both sets of immediate children using symlink metadata before descending on either side. A special entry masks that relative path and its subtree on both sides. Its ancestors are protected against directory removal. Read failures invalidate the entire preview.
 
 A file snapshot stores length, modification time, and optionally a BLAKE3 digest. Directory snapshots record type without using timestamps. Two-way compares both current states with the last successful baseline. Equal current entries need no transfer. A change on one side can be propagated. Incompatible edits, type mismatches, and conflicting parent-folder removals require manual resolution.
 

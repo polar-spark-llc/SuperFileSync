@@ -15,6 +15,9 @@ fn job(path: &str, sync: bool, repeating: bool) -> Result<(), String> {
         return Ok(());
     }
     println!("Job: {path}");
+    for e in &plan.skipped {
+        eprintln!("Skipped\t{}\t{}\t{}", e.side, e.path, e.reason);
+    }
     for r in &plan.rows {
         println!("{}\t{}\t{}", r.action.label(), r.path, r.reason)
     }

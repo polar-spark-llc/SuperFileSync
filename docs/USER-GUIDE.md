@@ -8,6 +8,12 @@ Choose two existing folders with **Browse**, or enter absolute paths. For Update
 
 Open **Comparison and filters** before comparing to change the rules. Changing a setting invalidates the preview. **Synchronize** asks for confirmation, checks the folders again, and stops if the preview is stale. Keep other apps from editing the folders during a run. Desktop attempts appear under **Run history**. A sync can partially complete if a drive disconnects or an error occurs. Compare again before retrying.
 
+## Skipped entries
+
+Symbolic links, junctions, other reparse points, and special entries inside a selected folder appear under **Skipped entries** in the preview. Expand the list to see the side, relative path, and reason. The CLI also lists skipped entries. A skipped entry does not stop the rest of the job. All three modes leave both that path and its counterpart untouched, including any subtree. For example, a link on the left cannot cause Mirror to archive a real directory on the right.
+
+A successful Two-way run drops skipped subtrees from its baseline. If the link is later removed, a surviving ordinary counterpart is treated as a new addition. Selected roots and their ancestors still must be ordinary directories. Unreadable ordinary files and unexpected path changes still stop the run.
+
 ## Read scan progress
 
 During **Finding files**, the status area shows the number of entries visited across both folders, the latest path, and elapsed time. The total is unknown while the folders are being enumerated.
