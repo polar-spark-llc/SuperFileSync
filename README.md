@@ -8,8 +8,8 @@ SuperFileSync is a Windows desktop app for comparing and synchronizing two folde
 
 ## First run
 
-1. Download the release ZIP and its SHA-256 checksum. Run `Get-FileHash .\SuperFileSync-0.1.2-windows-x64.zip` in PowerShell and compare the hash with the published value.
-2. Extract the ZIP to a folder and open `SuperFileSync.exe`. The first release is unsigned. If you prefer to build it yourself, follow the [build instructions](CONTRIBUTING.md).
+1. Download the release ZIP and its SHA-256 checksum. Run `Get-FileHash .\SuperFileSync-0.2.0-windows-x64.zip` in PowerShell and compare the hash with the published value.
+2. Extract the ZIP to a folder and open `SuperFileSync.exe`. The Windows preview is unsigned. If you prefer to build it yourself, follow the [build instructions](CONTRIBUTING.md).
 3. Choose two existing test folders. Start in **Update**, click **Compare folders**, and read the preview. **Synchronize** opens a separate confirmation.
 
 ## What it does
@@ -22,7 +22,11 @@ SuperFileSync is a Windows desktop app for comparing and synchronizing two folde
 
 Compare by BLAKE3 content digest or by modification time and size. Save jobs as readable JSON, filter paths, search the preview, and review desktop run history. Use `sfs.exe` for unattended jobs, sequential batches, and polling. Overwritten or removed files are kept under `.superfilesync-history` in the affected root.
 
-## Scope of the first release
+## Automatic jobs
+
+Choose **Schedule job** from the workspace. Select **Daily** or **Weekdays**, enter a local time, and click **Create schedule**. The **Schedules** page shows your registered tasks, their next trigger and last result. Windows runs the job with the desktop app closed. See [scheduling and account options](docs/USER-GUIDE.md#windows-task-scheduler).
+
+## Scope of the Windows preview
 
 Windows x64 and ordinary files on local NTFS volumes are the tested target. This is an independent implementation. It includes no FreeFileSync code, services, or paid features. SFTP, cloud APIs, VSS snapshots, move detection, and replication of Windows security descriptors or alternate data streams are outside this release. A recovery folder on the same disk cannot protect against disk failure.
 

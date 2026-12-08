@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- Added an original folded-arrow logo, a multi-size Windows icon, and a redesigned dark workspace with color-coded folder cards, navigation icons, and action labels.
+- Added a Schedules page for daily and weekday jobs through Windows Task Scheduler. Create, edit, remove, inspect the next trigger, and check the last scheduled result. The CLI can manage the same schedules.
+- Added silent execution of saved jobs, including optional signed-out local runs where permitted by Windows policy.
+
 ## 0.1.2
 
 - Comparisons now skip symbolic links, junctions, and other special entries inside sync folders and report them in the preview and CLI. Their counterparts stay untouched in all three modes. Unrelated files can still synchronize.

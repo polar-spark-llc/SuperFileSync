@@ -17,7 +17,7 @@ try {
     # Use a new staging folder so files from an earlier build cannot enter the ZIP.
     $stage = Join-Path $out ("staging-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory $stage -Force | Out-Null
-    foreach ($item in 'README.md','LICENSE','CHANGELOG.md','SECURITY.md','CONTRIBUTING.md','docs','examples') {
+    foreach ($item in 'README.md','LICENSE','CHANGELOG.md','SECURITY.md','CONTRIBUTING.md','docs','examples','assets') {
         Copy-Item -LiteralPath (Join-Path $root $item) -Destination $stage -Recurse
     }
     foreach ($exe in 'SuperFileSync.exe','sfs.exe') {

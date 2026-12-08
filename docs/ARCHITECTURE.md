@@ -35,3 +35,9 @@ Deleting application data resets your two-way history. On the next run existing 
 ## Interface
 
 The dark sidebar groups folder sync, saved jobs, history, and help. The preview uses explicit action labels as well as color. Filters stay collapsed until needed. These decisions follow the hierarchy, contrast, and progressive disclosure principles in [Figma's UI design guide](https://www.figma.com/resource-library/ui-design-principles/). The screenshot in this project is from the running application with disposable sample data.
+
+## Brand and Windows integration
+
+The sidebar and window use a PNG rendered from the original [vector mark](../assets/mark.svg). The Windows executable embeds a multi-size icon resource built with the Windows SDK. The native workspace uses mint for the left endpoint and blue for the right endpoint. Action labels convey copy direction and archiving without relying on color.
+
+The Rust scheduling adapter invokes a fixed Windows PowerShell script that uses the Task Scheduler COM API. Job paths and settings travel separately as JSON. Tasks are scoped by Windows account SID and job path, run without elevated privileges, and invoke the desktop executable with a dedicated headless entry point. This entry point uses the same comparison, conflict detection, locking, and archive logic as interactive syncs. Each run saves an atomic result record in local application data.

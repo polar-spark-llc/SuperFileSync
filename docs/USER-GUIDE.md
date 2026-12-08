@@ -72,4 +72,22 @@ CLI sync computes a fresh plan at launch. An earlier CLI compare does not freeze
 
 CLI exit codes are 0 for success, 1 for other errors and 2 for conflicts. Capture standard output and standard error if you need a log. CLI runs do not appear in desktop history.
 
-For Windows Task Scheduler, create a task using your usual Windows account with the desired trigger. Set the program to the full path to `sfs.exe` and set arguments to `sync "C:\Sync Jobs\documents.json" --yes`. Select the option to avoid starting a second instance if a task is still running. Run the job once manually and inspect the result before enabling the schedule. No scheduled task or service is installed automatically.
+## Windows Task Scheduler
+
+1. Extract the app to a permanent location and compare a test folder pair. When the preview looks right, choose **Schedule job**. Save the JSON file if prompted. You can also open **Schedules** and choose an existing job.
+2. Check the displayed folder paths and sync mode. Choose **Daily** or **Weekdays** and enter a local 24-hour time. **Create schedule** authorizes future unattended syncs of that saved job. Mirror and Two-way can archive files without another prompt.
+3. Close the app. Windows launches the same executable without a window at the selected time. Each run reads the saved JSON again, computes a fresh plan, and checks for conflicts. Edits to that file affect future runs.
+4. Open **Schedules**, select **Refresh**, then **Manage** to see the next trigger and last outcome. You can edit the time, repeat pattern, and account option, or remove the schedule. Removing a schedule preserves your files and saved job.
+
+The default uses your current Windows account while signed in, including when your session is locked. **Also run while signed out** requests Windows S4U logon without storing a password. This mode needs local, unencrypted files and a Windows policy permitting batch logon. Windows may deny registration. The app displays that error. See the [Microsoft logon type reference](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskfolder-registertaskdefinition#parameters) for details.
+
+Missed time-based triggers are configured to run when Windows next permits them. Tasks do not wake a sleeping machine. Windows suppresses overlapping instances of the same task. The sync engine also rejects concurrent writes from the same Windows profile. Reopen the schedule and save its settings after moving the executable. If you move a job file, remove its old schedule and create a schedule for the new path.
+
+```powershell
+.\sfs.exe schedule list
+.\sfs.exe schedule set "C:\Sync Jobs\documents.json" weekdays 18:30 --yes
+.\sfs.exe schedule set "C:\Sync Jobs\documents.json" daily 09:00 --signed-out --yes
+.\sfs.exe schedule remove "C:\Sync Jobs\documents.json" --yes
+```
+
+A task exit code of 0 means the sync completed, 1 indicates an error, and 2 means conflicts prevented changes. The latest diagnostic for each job is stored in the `scheduled-runs` folder in application data. Desktop **Run history** covers interactive runs. No task or service is installed until you explicitly create a schedule.

@@ -37,3 +37,9 @@ For documentation screenshots, build the desktop binary with `--features doc-scr
 ## Pull requests
 
 Describe the user-visible change, tests run, and any filesystem assumptions. Keep test data and private job files out of commits. New project contributions are licensed under the repository's [MIT license](LICENSE). Third-party code and assets retain their licenses.
+
+## Visual assets and scheduler testing
+
+Edit `assets/mark.svg` and run `python scripts/brand-icons.py` to regenerate the PNG and ICO from the supported rounded rectangle and polygon shapes. The artwork is MIT licensed. The MSVC build invokes the Windows SDK resource compiler for the desktop executable.
+
+To exercise a real Windows task, build release binaries and run `./scripts/test-scheduler.ps1 -Bin ./target/release -Scratch ./target` in PowerShell 7. It creates a uniquely named disposable job, verifies create, update and an on-demand scheduled sync, and removes its registration in a finally block. Standard automated tests exercise the headless runner without registering Windows tasks.

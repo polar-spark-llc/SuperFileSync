@@ -11,14 +11,16 @@ use superfilesync::{
     Action, Job, Method, Mode, Plan, ScanPhase, ScanProgress, app_dir, apply_with_progress,
     compare_with_progress, read_json, write_json,
 };
-const BG: Color32 = Color32::from_rgb(30, 32, 35);
-const SIDEBAR: Color32 = Color32::from_rgb(38, 41, 45);
-const PANEL: Color32 = Color32::from_rgb(44, 47, 52);
-const LINE: Color32 = Color32::from_rgb(62, 66, 72);
+mod design;
+mod schedules_view;
+const BG: Color32 = Color32::from_rgb(17, 24, 30);
+const SIDEBAR: Color32 = Color32::from_rgb(21, 30, 36);
+const PANEL: Color32 = Color32::from_rgb(29, 40, 47);
+const LINE: Color32 = Color32::from_rgb(49, 65, 72);
 const TEXT: Color32 = Color32::from_rgb(237, 239, 243);
-const MUTED: Color32 = Color32::from_rgb(171, 179, 190);
-const BLUE: Color32 = Color32::from_rgb(151, 198, 251);
-const GREEN: Color32 = Color32::from_rgb(143, 209, 181);
+const MUTED: Color32 = Color32::from_rgb(170, 189, 194);
+const BLUE: Color32 = Color32::from_rgb(131, 244, 198);
+
 const AMBER: Color32 = Color32::from_rgb(241, 192, 126);
 fn caption(s: &str) -> RichText {
     RichText::new(s).size(11.).strong().color(MUTED)
@@ -30,7 +32,7 @@ fn panel() -> Frame {
     Frame::new()
         .fill(PANEL)
         .stroke(Stroke::new(1., LINE))
-        .corner_radius(7)
+        .corner_radius(9)
         .inner_margin(14)
 }
 fn size(n: u64) -> String {
@@ -52,18 +54,6 @@ fn heading(ui: &mut Ui, top: &str, title: &str, sub: &str) {
     ui.label(RichText::new(title).size(30.).strong().color(TEXT));
     ui.label(muted(sub));
     ui.add_space(14.);
-}
-fn mark(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
-    let p = ui.painter();
-    p.rect_filled(rect, 8, BLUE);
-    let o = rect.min;
-    for (y, dir) in [(11., 1.), (21., -1.)] {
-        let (a, b) = if dir > 0. { (7., 25.) } else { (25., 7.) };
-        let s = Stroke::new(2., BG);
-        p.line_segment([o + vec2(a, y), o + vec2(b, y)], s);
-        p.line_segment([o + vec2(b, y), o + vec2(b - 5. * dir, y - 4. * dir)], s);
-    }
 }
 fn icon(ui: &mut Ui, folder: bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(18., 18.), Sense::hover());
@@ -96,13 +86,20 @@ fn folder(ui: &mut Ui, id: &str, title: &str, value: &mut String) {
     panel().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            icon(ui, true);
-            ui.label(caption(title));
+            design::pair_badge(ui, id == "left");
+            ui.label(RichText::new(title).color(TEXT).strong().size(15.));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(if id == "left" { "01" } else { "02" })
+                        .monospace()
+                        .color(MUTED),
+                );
+            });
         });
         ui.horizontal(|ui| {
             let w = (ui.available_width() - 68.).max(30.);
             ui.add_sized(
-                [w, 27.],
+                [w, 30.],
                 TextEdit::singleline(value)
                     .id_salt(id)
                     .vertical_align(Align::Center)
@@ -138,11 +135,15 @@ enum Event {
 enum Page {
     Workspace,
     Jobs,
+    Schedules,
     History,
     Guide,
 }
 struct App {
     job: Job,
+    saved_path: Option<PathBuf>,
+    schedules: schedules_view::Schedules,
+    brand: TextureHandle,
     plan: Option<Plan>,
     store: PathBuf,
     page: Page,
@@ -166,15 +167,25 @@ impl App {
         st.visuals.override_text_color = Some(TEXT);
         st.visuals.panel_fill = BG;
         st.visuals.window_fill = SIDEBAR;
-        st.visuals.extreme_bg_color = Color32::from_rgb(33, 36, 40);
-        st.visuals.selection.bg_fill = Color32::from_rgb(57, 82, 111);
-        st.visuals.widgets.inactive.bg_fill = Color32::from_rgb(57, 61, 68);
+        st.visuals.extreme_bg_color = Color32::from_rgb(15, 24, 30);
+        st.visuals.selection.bg_fill = Color32::from_rgb(39, 82, 72);
+        st.visuals.widgets.inactive.bg_fill = Color32::from_rgb(43, 58, 66);
         st.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1., LINE);
         st.spacing.item_spacing = vec2(8., 7.);
         st.spacing.button_padding = vec2(10., 6.);
+        st.visuals.widgets.hovered.bg_fill = Color32::from_rgb(52, 75, 80);
+        st.visuals.widgets.active.bg_fill = Color32::from_rgb(48, 88, 81);
+        st.visuals.widgets.inactive.corner_radius = CornerRadius::same(5);
+        st.visuals.widgets.hovered.corner_radius = CornerRadius::same(5);
+        st.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(39, 54, 63);
+        st.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(47, 67, 75);
+        st.visuals.window_corner_radius = CornerRadius::same(10);
         ctx.set_style(st);
         let mut app = Self {
             job: Job::default(),
+            saved_path: None,
+            schedules: Default::default(),
+            brand: design::texture(ctx),
             plan: None,
             page: Page::Workspace,
             recent: read_json(&store.join("recent.json")).unwrap_or_default(),
@@ -197,6 +208,7 @@ impl App {
                     match read_json::<Job>(Path::new(&p)) {
                         Ok(j) => {
                             app.job = j;
+                            app.saved_path = Some(PathBuf::from(&p));
                             #[cfg(feature = "doc-screenshot")]
                             if std::env::var_os("EFRAME_SCREENSHOT_TO").is_some() {
                                 match superfilesync::compare(&app.job, &app.store) {
@@ -243,6 +255,7 @@ impl App {
         match read_json::<Job>(path) {
             Ok(j) => {
                 self.job = j;
+                self.saved_path = Some(path.to_path_buf());
                 self.plan = None;
                 self.page = Page::Workspace;
                 let result = self.remember(path);
@@ -259,14 +272,30 @@ impl App {
             self.load_job(&p)
         }
     }
-    fn save(&mut self) {
+    fn save(&mut self) -> Option<PathBuf> {
         if let Some(p) = rfd::FileDialog::new()
             .add_filter("Sync job", &["json"])
             .set_file_name("folder-sync.json")
             .save_file()
         {
             let r = write_json(&p, &self.job).and_then(|_| self.remember(&p));
-            self.message(r, "Job saved")
+            let ok = r.is_ok();
+            self.message(r, "Job saved");
+            if ok {
+                self.saved_path = Some(p.clone());
+                return Some(p);
+            }
+        }
+        None
+    }
+    fn schedule_current(&mut self) {
+        let prior = self
+            .saved_path
+            .clone()
+            .filter(|p| read_json::<Job>(p).ok().as_ref() == Some(&self.job));
+        if let Some(p) = prior.or_else(|| self.save()) {
+            self.schedules.select(p, &self.store);
+            self.page = Page::Schedules;
         }
     }
     fn begin(&mut self, sync: bool, ctx: &Context) {
@@ -406,16 +435,12 @@ impl App {
         }
     }
     fn workspace(&mut self, ui: &mut Ui, ctx: &Context) {
-        heading(
-            ui,
-            "WORKSPACE   /   SYNCHRONIZATION",
-            "Folder sync",
-            "Choose two folders, compare their contents, and review the changes.",
-        );
+        design::hero(ui);
+        ui.add_space(7.);
         let old = self.job.clone();
         ui.columns(2, |c| {
-            folder(&mut c[0], "left", "LEFT FOLDER", &mut self.job.left);
-            folder(&mut c[1], "right", "RIGHT FOLDER", &mut self.job.right);
+            folder(&mut c[0], "left", "Left folder", &mut self.job.left);
+            folder(&mut c[1], "right", "Right folder", &mut self.job.right);
         });
         ui.add_space(5.);
         ui.horizontal(|ui| {
@@ -488,7 +513,10 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Save job").clicked() {
-                    self.save()
+                    self.save();
+                }
+                if ui.button("Schedule job").clicked() {
+                    self.schedule_current();
                 }
             });
         });
@@ -496,12 +524,14 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Change preview").size(20.).strong());
             if let Some(p) = &self.plan {
-                ui.label(muted(&format!(
-                    "{} actions   ·   {} to copy   ·   {} equal",
-                    p.rows.len(),
-                    size(p.bytes()),
-                    p.equal
-                )));
+                design::chip(ui, &format!("{} actions", p.rows.len()), TEXT, PANEL);
+                design::chip(
+                    ui,
+                    &format!("{} to copy", size(p.bytes())),
+                    design::ICE,
+                    Color32::from_rgb(32, 49, 62),
+                );
+                design::chip(ui, &format!("{} equal", p.equal), MUTED, PANEL);
             }
         });
         ui.separator();
@@ -576,11 +606,7 @@ impl App {
                         ui.horizontal(|ui| {
                             icon(ui, r.dir);
                             cell(ui, widths[0] - 26., RichText::new(&r.path));
-                            let color = match r.action {
-                                Action::ToRight | Action::ToLeft => GREEN,
-                                _ => AMBER,
-                            };
-                            cell(ui, widths[1], RichText::new(r.action.label()).color(color));
+                            design::action_cell(ui, widths[1], r.action);
                             cell(ui, widths[2], muted(r.reason));
                             cell(
                                 ui,
@@ -598,16 +624,11 @@ impl App {
                 },
             );
         } else {
-            ui.add_space(24.);
-            ui.vertical_centered(|ui| {
-                icon(ui, true);
-                ui.label(
-                    RichText::new("Your preview will appear here")
-                        .size(17.)
-                        .strong(),
-                );
-                ui.label(muted("Compare folders to see each proposed action."));
-            });
+            if self.receiver.is_some() {
+                ui.label(muted("The preview will appear when the scan finishes."));
+            } else {
+                design::empty_preview(ui);
+            }
         }
     }
 }
@@ -655,34 +676,34 @@ impl eframe::App for App {
                 });
             });
         SidePanel::left("rail")
-            .exact_width(184.)
+            .exact_width(192.)
             .resizable(false)
             .frame(Frame::new().fill(SIDEBAR).inner_margin(16))
             .show(ctx, |ui| {
                 ui.add_space(7.);
                 ui.horizontal(|ui| {
-                    mark(ui);
+                    ui.image((self.brand.id(), vec2(39., 39.)));
                     ui.vertical(|ui| {
                         ui.label(RichText::new("SuperFileSync").strong().size(17.));
-                        ui.label(caption("POLAR SPARK"));
+                        ui.label(
+                            RichText::new("POLAR SPARK")
+                                .monospace()
+                                .size(10.)
+                                .color(design::MINT),
+                        );
                     });
                 });
                 ui.add_space(30.);
-                ui.label(caption("LIBRARY"));
+                ui.label(caption("WORKSPACE"));
                 ui.add_enabled_ui(enabled, |ui| {
                     for (p, t) in [
                         (Page::Workspace, "Folder sync"),
                         (Page::Jobs, "Saved jobs"),
+                        (Page::Schedules, "Schedules"),
                         (Page::History, "Run history"),
                         (Page::Guide, "Quick guide"),
                     ] {
-                        if ui
-                            .add_sized(
-                                [ui.available_width(), 32.],
-                                Button::new(t).selected(self.page == p),
-                            )
-                            .clicked()
-                        {
+                        if design::nav(ui, p, t, self.page == p) {
                             self.page = p;
                         }
                     }
@@ -692,7 +713,7 @@ impl eframe::App for App {
                     ui.separator();
                 });
             });
-        CentralPanel::default().frame(Frame::new().fill(BG).inner_margin(24)).show(ctx,|ui|{ui.add_enabled_ui(enabled,|ui|{match self.page{Page::Workspace=>self.workspace(ui,ctx),Page::Jobs=>{heading(ui,"LIBRARY   /   JOBS","Saved jobs","Open a saved folder pair with its comparison and filter settings.");if ui.button("Open job file…").clicked(){self.open()}ui.separator();ui.label(caption("RECENTLY OPENED"));if self.recent.is_empty(){ui.label(muted("Save a job from Folder sync to keep it here."));}let paths=self.recent.clone();ScrollArea::vertical().show(ui,|ui|{for p in &paths{if ui.button(p.display().to_string()).clicked(){self.load_job(p);}}});},
+        CentralPanel::default().frame(Frame::new().fill(BG).inner_margin(24)).show(ctx,|ui|{ui.add_enabled_ui(enabled,|ui|{match self.page{Page::Workspace=>self.workspace(ui,ctx),Page::Schedules=>self.schedules.show(ui,ctx,&self.store),Page::Jobs=>{heading(ui,"LIBRARY   /   JOBS","Saved jobs","Open a saved folder pair with its comparison and filter settings.");if ui.button("Open job file…").clicked(){self.open()}ui.separator();ui.label(caption("RECENTLY OPENED"));if self.recent.is_empty(){ui.label(muted("Save a job from Folder sync to keep it here."));}let paths=self.recent.clone();ScrollArea::vertical().show(ui,|ui|{for p in &paths{if ui.button(p.display().to_string()).clicked(){self.load_job(p);}}});},
 Page::History=>{heading(ui,"LIBRARY   /   ACTIVITY","Run history","The last 100 desktop sync attempts on this computer.");if self.history.is_empty(){ui.label(muted("Completed sync attempts will appear here."));}ScrollArea::vertical().show(ui,|ui|{for h in &self.history{panel().show(ui,|ui|{let days=SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs().saturating_sub(h.at)/60;ui.label(caption(&format!("{}   ·   {} min ago",h.mode,days)));ui.strong(&h.result);ui.label(muted(&format!("{}   /   {}",h.left,h.right)));});}});},
 Page::Guide=>{heading(ui,"HELP   /   GETTING STARTED","Quick guide","A safe first sync takes three steps.");for(t,d)in [("01   Choose folders","Start with two test folders. Update and Mirror both use the left folder as their source."),("02   Compare and review","Review every proposed action. Resolve conflicts by copying any version you wish to keep to a safe location, then aligning the files."),("03   Synchronize","Confirm the reviewed plan. Prior versions are kept in .superfilesync-history in the changed folder."),("Recover a version","Close the job. Copy a file from its run folder in .superfilesync-history back to its original relative path, then compare again.")]{ui.strong(t);ui.label(muted(d));ui.add_space(8.);}}}});});
         if self.confirm {
@@ -729,6 +750,16 @@ Page::Guide=>{heading(ui,"HELP   /   GETTING STARTED","Quick guide","A safe firs
     }
 }
 fn main() -> eframe::Result {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|x| x == "--scheduled") {
+        let code = match args.as_slice() {
+            [_, path, yes] if yes == "--yes" => app_dir().map_or(1, |store| {
+                superfilesync::schedule::run_saved(&store, Path::new(path))
+            }),
+            _ => 1,
+        };
+        std::process::exit(code)
+    }
     let store = match app_dir() {
         Ok(p) => p,
         Err(e) => {
@@ -743,7 +774,8 @@ fn main() -> eframe::Result {
         "SuperFileSync",
         eframe::NativeOptions {
             viewport: ViewportBuilder::default()
-                .with_inner_size([1120., 760.])
+                .with_icon(design::logo())
+                .with_inner_size([1140., 790.])
                 .with_min_inner_size([840., 650.]),
             ..Default::default()
         },

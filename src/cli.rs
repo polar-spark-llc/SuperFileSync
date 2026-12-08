@@ -4,6 +4,9 @@ const HELP: &str = "sfs compare JOB.json
 sfs sync JOB.json --yes
 sfs batch JOB1.json JOB2.json ... --yes
 sfs watch JOB.json --interval SECONDS --yes
+sfs schedule list
+sfs schedule set JOB.json daily|weekdays HH:MM [--signed-out] --yes
+sfs schedule remove JOB.json --yes
 
 Compare leaves your selected folders untouched. Other commands calculate and apply
 a fresh plan. Batch stops at the first error. Watch polls and stops on conflicts
@@ -36,6 +39,29 @@ fn job(path: &str, sync: bool, repeating: bool) -> Result<(), String> {
     Ok(())
 }
 fn run(args: &[String]) -> Result<(), String> {
+    if args.first().is_some_and(|x| x == "schedule") {
+        use superfilesync::schedule;
+        let rows = match &args[1..] {
+            [a] if a == "list" => schedule::list()?,
+            [a, p, y] if a == "remove" && y == "--yes" => schedule::remove(Path::new(p))?,
+            [a, p, c, t, rest @ ..]
+                if a == "set" && (rest == ["--yes"] || rest == ["--signed-out", "--yes"]) =>
+            {
+                let cadence = match c.as_str() {
+                    "daily" => "Daily",
+                    "weekdays" => "Weekdays",
+                    _ => return Err(HELP.into()),
+                };
+                schedule::save(Path::new(p), cadence, t, rest.len() == 2)?
+            }
+            _ => return Err(HELP.into()),
+        };
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
     match args {
         [] => {
             println!("{HELP}");
